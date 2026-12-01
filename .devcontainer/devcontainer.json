@@ -39,6 +39,6 @@
 			"installDockerBuildx": true
 		}
 	},
-	"postCreateCommand": "make vscode",
+	"postCreateCommand": "make gh-install tools-install central-sync-install",
 	"remoteUser": "vscode"
 }
