@@ -130,9 +130,9 @@ redirects. Set `RPConfig.AllowInsecureHTTP` only for local tests.
 ```
 make test        # go test -count=1 ./...
 make lint        # staticcheck + govulncheck + gosec + deadcode
-make fmt         # gofumpt -w .
+make formatting  # gofumpt -l -w .
 make tidy        # go mod tidy
-make vscode      # install the tools above
+make tools-install  # install the tools above
 ```
 
 ## License
