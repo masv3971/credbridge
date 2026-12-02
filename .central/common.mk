@@ -24,8 +24,8 @@ ENVS ?= $(strip $(if $(wildcard go.mod),go) $(if $(or $(wildcard pyproject.toml)
 $(foreach e,$(ENVS),$(if $(filter $(e),$(SUPPORTED_ENVS)),,$(error Unsupported ENVS entry '$(e)'; supported: $(SUPPORTED_ENVS))))
 # Directories ruff, bandit and pytest check.
 PYTHON_DIRS ?= .
-# Installed by python-tools-install; pin with ruff==0.6.9 and so on.
-PYTHON_TOOLS ?= ruff bandit pip-audit pytest
+# Installed by python-tools-install; pin with ruff==0.6.9 and so on. pytest-cov is injected into the pytest environment, so list it after pytest.
+PYTHON_TOOLS ?= ruff bandit pip-audit pytest pytest-cov
 # Virtualenv python-vulncheck audits when the repo has no uv.lock or requirements*.txt, for example .venv.
 PYTHON_VENV ?=
 # Go tool versions for go-tools-install; pin them (for example v2.22.0) to stop tracking latest.
@@ -37,11 +37,13 @@ PINACT_VERSION ?= latest
 DEADCODE_VERSION ?= latest
 # Space-separated directories gosec skips, for example internal/gen.
 GOSEC_EXCLUDE_DIRS ?=
+# Flags for gosec. -color writes ANSI codes into logs and pipes; set GOSEC_FLAGS = -tests to drop it.
+GOSEC_FLAGS ?= -color -tests
 # Flags for deadcode. -test makes test functions entry points.
 DEADCODE_FLAGS ?= -test
 # Extra flags for go test, for example -v -cover.
 GO_TEST_FLAGS ?=
-# Shared targets this repo does not want. Only test honors it: CENTRAL_SKIP = test, above the include line.
+# Shared targets this repo does not want. Only test and test-coverage honor it: CENTRAL_SKIP = test test-coverage, above the include line.
 CENTRAL_SKIP ?=
 
 # True only for a target with its own rule. make marks a name that is merely listed as a
@@ -67,9 +69,9 @@ ifeq ($(.DEFAULT_GOAL),)
 endif
 
 .PHONY: central-help release docker-release _release release-prod release-demo _promote get_release-tag gh-install gh-auth central-sync-install \
-	formatting lint security vulncheck test update tools-install \
-	gosec staticcheck deadcode go-formatting go-lint go-security go-vulncheck go-deadcode go-test go-update go-tools-install \
-	python-formatting python-lint python-security python-vulncheck python-test python-update python-tools-install \
+	formatting lint security vulncheck test test-coverage update tools-install \
+	gosec staticcheck deadcode go-formatting go-lint go-security go-vulncheck go-deadcode go-test go-test-coverage go-update go-tools-install \
+	python-formatting python-lint python-security python-vulncheck python-test python-test-coverage python-update python-tools-install \
 	_pinact-check update-actions pinact-install
 
 # Opt-in blocks that are off add their targets to _HELP_HIDE. Only descriptions from this file are hidden, so a project's own targets of the same name stay listed.
@@ -315,6 +317,11 @@ test: ; $(no-env)
 test: $(addsuffix -test,$(ENVS))
 endif
 
+ifeq ($(filter test-coverage,$(CENTRAL_SKIP)),)
+test-coverage: ; $(no-env)
+test-coverage: $(addsuffix -test-coverage,$(ENVS))
+endif
+
 # update and tools-install are ordered recipes, not prerequisites, so make -j cannot reorder them.
 # pinact is checked first, so a missing tool changes nothing.
 update:
@@ -356,9 +363,9 @@ pinact-install: ## Install pinact when the repo has workflows
 	else echo "Error: pinact is not installed and go is missing. Install a pinact release binary."; exit 1; fi
 
 # Go
-go-security: ## Run gosec (GOSEC_EXCLUDE_DIRS skips directories)
+go-security: ## Run gosec (GOSEC_FLAGS adds flags, GOSEC_EXCLUDE_DIRS skips directories)
 	$(call need,gosec,go-tools-install)
-	gosec -color -tests $(addprefix -exclude-dir=,$(GOSEC_EXCLUDE_DIRS)) ./...
+	gosec $(GOSEC_FLAGS) $(addprefix -exclude-dir=,$(GOSEC_EXCLUDE_DIRS)) ./...
 
 go-lint: ## Run staticcheck
 	$(call need,staticcheck,go-tools-install)
@@ -379,6 +386,12 @@ go-formatting: ## Format Go code with gofumpt
 go-test: ## Run go test (GO_TEST_FLAGS adds flags)
 	$(call need-go)
 	go test $(GO_TEST_FLAGS) ./...
+
+go-test-coverage: ## Run go test with coverage (writes coverage.out and coverage.html)
+	$(call need-go)
+	go test $(GO_TEST_FLAGS) -coverprofile=coverage.out -covermode=atomic ./...
+	go tool cover -func=coverage.out | tail -1
+	go tool cover -html=coverage.out -o coverage.html
 
 go-update: ## Update Go modules
 	$(call need-go)
@@ -411,6 +424,11 @@ python-security: ## Run bandit on the Python code
 python-test: ## Run pytest
 	$(call need,pytest,python-tools-install)
 	pytest $(PYTHON_DIRS)
+
+python-test-coverage: ## Run pytest with coverage (writes coverage.xml)
+	$(call need,pytest,python-tools-install)
+	@pytest --help 2>/dev/null | grep -q -- '--cov' || { echo "Error: pytest-cov is not installed. Run 'make python-tools-install'."; exit 1; }
+	pytest $(addprefix --cov=,$(PYTHON_DIRS)) --cov-report=term-missing --cov-report=xml:coverage.xml $(PYTHON_DIRS)
 
 # pip-audit is installed by pipx, so it never sees the project's environment. Audit an explicit
 # source and fail when there is none, so a clean exit always means something was checked.
@@ -446,4 +464,9 @@ python-update: ## Update Python dependencies
 
 python-tools-install: ## Install the tools in PYTHON_TOOLS
 	@command -v pipx >/dev/null 2>&1 || { echo "Error: pipx is not installed."; exit 1; }
-	@for t in $(PYTHON_TOOLS); do echo "pipx install $$t"; pipx install --force "$$t" || exit 1; done
+	@for t in $(PYTHON_TOOLS); do \
+		case "$$t" in \
+			pytest-cov*) echo "pipx inject pytest $$t"; pipx inject --force pytest "$$t" || exit 1 ;; \
+			*) echo "pipx install $$t"; pipx install --force "$$t" || exit 1 ;; \
+		esac; \
+	done
