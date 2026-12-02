@@ -85,12 +85,12 @@ if [[ -n "$since" ]] && command -v gh >/dev/null 2>&1; then
 fi
 if [[ -n "$prs" ]]; then
 	pr_count=$(printf '%s\n' "$prs" | wc -l | tr -d ' ')
-	# Direct and squash commits on the first-parent line that no listed PR accounts for.
+	# Direct and squash commits, and merges without a PR, on the first-parent line that no listed PR accounts for.
 	direct=
 	while read -r sha subject; do
 		[[ -n "${pr_oid[$sha]:-}" ]] && continue
 		direct+="- ${sha:0:7}: $subject"$'\n'
-	done < <(git log --first-parent --no-merges "${DRAFT[@]}" --format='%H %s' "$RANGE")
+	done < <(git log --first-parent "${DRAFT[@]}" --format='%H %s' "$RANGE")
 	direct=${direct%$'\n'}
 	change_list=$prs${direct:+$'\n'$direct}
 else
